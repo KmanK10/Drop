@@ -18,6 +18,9 @@ and does not set CFBundleIconFile.
 
 The iPhone home-screen icon is the same 1024 drawing: AppIcon.png and
 AppIcon-dark.png, the dark one marked luminosity dark. iOS masks the square.
+App Store Connect rejects those pictures when the PNG still has an alpha
+channel, so they are written as 8-bit RGB (color type 2) with no tRNS chunk.
+The Mac catalog and the transparent mark stay 8-bit RGBA.
 """
 
 import json
@@ -101,12 +104,26 @@ def draw(size, plate, page):
     return bytes(pixels)
 
 
-def png(size, rgba):
+def png(size, rgba, *, color_type=6):
+    """PNG bytes. Color type 6 is RGBA. Color type 2 is RGB with no alpha channel."""
+
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    raw = b"".join(b"\x00" + rgba[y * size * 4 : (y + 1) * size * 4] for y in range(size))
-    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    if color_type == 6:
+        raw = b"".join(b"\x00" + rgba[y * size * 4 : (y + 1) * size * 4] for y in range(size))
+    elif color_type == 2:
+        rows = []
+        for y in range(size):
+            src = rgba[y * size * 4 : (y + 1) * size * 4]
+            row = bytearray(1 + size * 3)
+            for x in range(size):
+                row[1 + x * 3 : 4 + x * 3] = src[x * 4 : x * 4 + 3]
+            rows.append(bytes(row))
+        raw = b"".join(rows)
+    else:
+        raise SystemExit(f"unsupported PNG color type {color_type}")
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, color_type, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
 
 
@@ -217,10 +234,13 @@ def check_mark(size, rgba, page):
     assert abs(paper[0] - page[0]) <= 2 and abs(paper[1] - page[1]) <= 2, paper
 
 
-def read_png(path):
+def read_png(path, *, color_type=6):
     data = Path(path).read_bytes()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise SystemExit(f"{path} is not a PNG")
+    if color_type not in (2, 6):
+        raise SystemExit(f"unsupported PNG color type {color_type}")
+    channels = 4 if color_type == 6 else 3
     pos = 8
     size = None
     idat = b""
@@ -231,14 +251,17 @@ def read_png(path):
         pos += 12 + length
         if tag == b"IHDR":
             size, height = struct.unpack(">II", chunk[:8])
-            if size != height or chunk[8] != 8 or chunk[9] != 6:
-                raise SystemExit(f"{path} is not a square 8-bit RGBA PNG")
+            if size != height or chunk[8] != 8 or chunk[9] != color_type:
+                label = "RGBA" if color_type == 6 else "RGB"
+                raise SystemExit(f"{path} is not a square 8-bit {label} PNG")
+        elif tag == b"tRNS":
+            raise SystemExit(f"{path} contains a tRNS chunk")
         elif tag == b"IDAT":
             idat += chunk
         elif tag == b"IEND":
             break
     raw = zlib.decompress(idat)
-    stride = size * 4
+    stride = size * channels
     rows = []
     index = 0
     for _ in range(size):
@@ -248,6 +271,13 @@ def read_png(path):
         rows.append(raw[index : index + stride])
         index += stride
     return size, b"".join(rows)
+
+
+def rgb_channels(rgba):
+    rgb = bytearray(len(rgba) // 4 * 3)
+    for i in range(len(rgba) // 4):
+        rgb[i * 3 : i * 3 + 3] = rgba[i * 4 : i * 4 + 3]
+    return bytes(rgb)
 
 
 def check_sources(here):
@@ -330,7 +360,7 @@ def check_sources(here):
 
 
 def check_phone(here):
-    """The iPhone 1024 icons are the Mac 1024 clipboard, light and dark."""
+    """The iPhone 1024 icons are the Mac 1024 clipboard, stored as opaque RGB."""
     phone = here.parent / "ios" / "App" / "Assets.xcassets" / "AppIcon.appiconset"
     mac = here / "Assets.xcassets" / "AppIcon.appiconset"
     contents = json.loads((phone / "Contents.json").read_text())
@@ -352,12 +382,18 @@ def check_phone(here):
         if entry.get("filename") != expected[dark]:
             raise SystemExit(f"iPhone icon filename is {entry.get('filename')}")
         seen.add(dark)
-        size, rgba = read_png(phone / entry["filename"])
+        size, rgb = read_png(phone / entry["filename"], color_type=2)
         if size != 1024:
             raise SystemExit(f"{entry['filename']} is {size}px, expected 1024")
-        check(size, rgba, dark)
+        rgba = bytearray(size * size * 4)
+        for i in range(size * size):
+            rgba[i * 4 : i * 4 + 3] = rgb[i * 3 : i * 3 + 3]
+            rgba[i * 4 + 3] = 255
+        check(size, bytes(rgba), dark)
         mac_size, mac_rgba = read_png(mac / mac_name[dark])
-        if mac_size != 1024 or rgba != mac_rgba:
+        if any(mac_rgba[i] != 255 for i in range(3, len(mac_rgba), 4)):
+            raise SystemExit(f"Mac {mac_name[dark]} is translucent, so dropping its alpha would change the iPhone icon")
+        if mac_size != 1024 or rgb != rgb_channels(mac_rgba):
             raise SystemExit(f"iPhone {entry['filename']} does not match the Mac {mac_name[dark]} clipboard")
     if seen != {False, True}:
         raise SystemExit("iPhone icon is missing the light or dark clipboard")
@@ -370,7 +406,10 @@ def write_phone_icon(here, cache):
     images = []
     for dark, filename in ((False, "AppIcon.png"), (True, "AppIcon-dark.png")):
         rgba = cache[(1024, dark)]
-        (iconset / filename).write_bytes(png(1024, rgba))
+        if any(rgba[i] != 255 for i in range(3, len(rgba), 4)):
+            raise SystemExit(f"{filename} has a translucent pixel, so it cannot be stored without an alpha channel")
+        # Color type 2: App Store Connect rejects a 1024 icon that still has an alpha channel.
+        (iconset / filename).write_bytes(png(1024, rgba, color_type=2))
         written.add(filename)
         entry = {
             "filename": filename,
