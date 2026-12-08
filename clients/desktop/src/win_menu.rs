@@ -44,10 +44,11 @@ const ID_HELLO: usize = 102;
 const ID_PIN: usize = 103;
 const ID_CHANGE_PIN: usize = 104;
 const ID_PASSWORD: usize = 105;
-const ID_SIGNOUT: usize = 106;
-const ID_DELETE: usize = 107;
-const ID_QUIT: usize = 108;
-const ID_START_LOGIN: usize = 109;
+const ID_UPDATE: usize = 106;
+const ID_SIGNOUT: usize = 107;
+const ID_DELETE: usize = 108;
+const ID_QUIT: usize = 109;
+const ID_START_LOGIN: usize = 110;
 
 const CLASS: &str = "DropMenuBar";
 const OPEN_MENU: u32 = 0x8001;
@@ -393,6 +394,7 @@ fn command_id(command: WindowsOption) -> usize {
         WindowsOption::Pin => ID_PIN,
         WindowsOption::ChangePin => ID_CHANGE_PIN,
         WindowsOption::ChangePassword => ID_PASSWORD,
+        WindowsOption::CheckUpdate => ID_UPDATE,
         WindowsOption::SignOut => ID_SIGNOUT,
         WindowsOption::DeleteAccount => ID_DELETE,
         WindowsOption::Quit => ID_QUIT,
@@ -407,6 +409,7 @@ fn option_from_id(id: usize) -> Option<WindowsOption> {
         ID_PIN => WindowsOption::Pin,
         ID_CHANGE_PIN => WindowsOption::ChangePin,
         ID_PASSWORD => WindowsOption::ChangePassword,
+        ID_UPDATE => WindowsOption::CheckUpdate,
         ID_SIGNOUT => WindowsOption::SignOut,
         ID_DELETE => WindowsOption::DeleteAccount,
         ID_QUIT => WindowsOption::Quit,

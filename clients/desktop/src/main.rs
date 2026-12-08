@@ -16,6 +16,10 @@ mod tray;
 mod pin;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 mod window_prefs;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod update_prefs;
+#[cfg(all(test, not(any(target_os = "windows", target_os = "macos"))))]
+mod update_prefs;
 #[cfg(target_os = "macos")]
 mod mac_tray;
 #[cfg(target_os = "windows")]

@@ -43,6 +43,16 @@ fn main() {
 
     let ico_rc = ico.display().to_string().replace('\\', "/");
     let id = taskbar_icon::ICON_RESOURCE_ID;
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
+    let mut parts = version.split('.');
+    let major = parts.next().unwrap_or("0");
+    let minor = parts.next().unwrap_or("0");
+    let patch = parts
+        .next()
+        .unwrap_or("0")
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap_or("0");
     let rc_path = out_dir.join("drop.rc");
     fs::write(
         &rc_path,
@@ -50,8 +60,8 @@ fn main() {
             r#"{id} ICON "{ico_rc}"
 
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION {major},{minor},{patch},0
+PRODUCTVERSION {major},{minor},{patch},0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -60,11 +70,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "Drop"
-      VALUE "FileVersion", "1.0.0"
+      VALUE "FileVersion", "{version}"
       VALUE "InternalName", "Drop"
       VALUE "OriginalFilename", "Drop.exe"
       VALUE "ProductName", "Drop"
-      VALUE "ProductVersion", "1.0.0"
+      VALUE "ProductVersion", "{version}"
     END
   END
   BLOCK "VarFileInfo"

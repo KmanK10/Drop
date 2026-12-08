@@ -67,6 +67,7 @@ const ID_CHANGE_PIN: usize = 7;
 const ID_PASSWORD: usize = 8;
 const ID_DELETE: usize = 9;
 const ID_START_LOGIN: usize = 10;
+const ID_UPDATE: usize = 11;
 
 /// Window and icon handles are thread-safe values. The tray thread creates them
 /// and the UI thread only posts messages to the window.
@@ -478,6 +479,7 @@ fn popup_menu(hwnd: HWND) -> Option<TrayAction> {
             ID_PIN => Some(TrayAction::SetPin(!crate::pin::enrolled())),
             ID_CHANGE_PIN => Some(TrayAction::ChangePin),
             ID_PASSWORD => Some(TrayAction::ChangePassword),
+            ID_UPDATE => Some(TrayAction::CheckUpdate),
             ID_DELETE => Some(TrayAction::DeleteAccount),
             ID_SIGNOUT => Some(TrayAction::SignOut),
             ID_CLOSE => {
@@ -502,6 +504,7 @@ fn command_id(command: crate::options::WindowsOption) -> usize {
         crate::options::WindowsOption::Pin => ID_PIN,
         crate::options::WindowsOption::ChangePin => ID_CHANGE_PIN,
         crate::options::WindowsOption::ChangePassword => ID_PASSWORD,
+        crate::options::WindowsOption::CheckUpdate => ID_UPDATE,
         crate::options::WindowsOption::SignOut => ID_SIGNOUT,
         crate::options::WindowsOption::DeleteAccount => ID_DELETE,
         crate::options::WindowsOption::Quit => ID_QUIT,

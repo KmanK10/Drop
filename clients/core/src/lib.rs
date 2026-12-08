@@ -16,6 +16,7 @@ mod pin;
 mod preview;
 mod settings;
 mod unlock;
+mod update;
 
 pub use bytes::{b64url_to_bytes, bytes_to_b64url};
 pub use client::{Account, CopyPayload, Downloaded, DropClient, ItemSummary, Snapshot};
@@ -30,5 +31,9 @@ pub use kind::{clipboard_file_kind, ClipboardKind};
 pub use pin::{pin_rejection, unwrap_pin, wrap_pin};
 pub use settings::{default_config_dir, load_settings, save_settings, Settings, DEFAULT_SERVER};
 pub use unlock::UnlockMaterial;
+pub use update::{
+    check_for_update, is_newer, normalize_version, parse_latest_release, release_repo, LatestRelease, UpdateCheck,
+    PACKAGE_VERSION,
+};
 
 pub const KEY_CHECK_TEXT: &str = crypto::KEY_CHECK_TEXT;
