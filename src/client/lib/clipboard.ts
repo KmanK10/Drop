@@ -199,3 +199,89 @@ async function rasterToPng(blob: Blob): Promise<Blob> {
     bitmap.close();
   }
 }
+
+export type PasteResult =
+  | { kind: "text"; text: string }
+  | { kind: "image"; name: "pasted.png"; mime: "image/png"; body: Uint8Array };
+
+export type PasteItem = {
+  types: readonly string[];
+  getType(type: string): Promise<Blob>;
+};
+
+export type PasteEnv = {
+  readText(): Promise<string>;
+  readItems(): Promise<PasteItem[]>;
+  pngFrom(blob: Blob): Promise<Blob>;
+};
+
+const KNOWN_PASTE_ERRORS = new Set(["Couldn't read the clipboard.", "The clipboard is empty."]);
+
+function toPasteError(error: unknown): Error {
+  if (error instanceof Error && KNOWN_PASTE_ERRORS.has(error.message)) return error;
+  if (isPermissionError(error)) return new Error("Couldn't read the clipboard.");
+  return new Error("Couldn't read the clipboard.");
+}
+
+function browserPasteEnv(): PasteEnv {
+  return {
+    readText() {
+      const readText = globalThis.navigator?.clipboard?.readText;
+      if (!readText) return Promise.reject(new Error("Couldn't read the clipboard."));
+      return readText.call(globalThis.navigator.clipboard);
+    },
+    async readItems() {
+      const read = globalThis.navigator?.clipboard?.read;
+      if (!read) throw new Error("Couldn't read the clipboard.");
+      const items = await read.call(globalThis.navigator.clipboard);
+      return [...items].map((item) => ({
+        types: [...item.types],
+        getType: (type: string) => item.getType(type),
+      }));
+    },
+    pngFrom: rasterToPng,
+  };
+}
+
+/** Same order as desktop/iOS: non-empty text first, then a clipboard image as pasted.png. */
+export async function readPaste(env: PasteEnv = browserPasteEnv()): Promise<PasteResult> {
+  let text = "";
+  let textFailed = false;
+  try {
+    text = await env.readText();
+  } catch {
+    // No text (or no permission yet) — still try images, like desktop/iOS.
+    textFailed = true;
+  }
+  if (!textFailed && text.trim()) {
+    return { kind: "text", text };
+  }
+
+  let items: PasteItem[];
+  try {
+    items = await env.readItems();
+  } catch (error) {
+    if (!textFailed && !text.trim()) throw new Error("The clipboard is empty.");
+    throw toPasteError(error);
+  }
+
+  for (const item of items) {
+    const type = item.types.find((candidate) => candidate.startsWith("image/"));
+    if (!type) continue;
+    try {
+      const blob = await item.getType(type);
+      const png = type === "image/png" ? blob : await env.pngFrom(blob);
+      return {
+        kind: "image",
+        name: "pasted.png",
+        mime: "image/png",
+        body: new Uint8Array(await png.arrayBuffer()),
+      };
+    } catch (error) {
+      throw toPasteError(error);
+    }
+  }
+
+  if (textFailed) throw new Error("Couldn't read the clipboard.");
+  throw new Error("The clipboard is empty.");
+}

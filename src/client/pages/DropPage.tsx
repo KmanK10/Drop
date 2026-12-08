@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent } from "react";
 import { LogOut, Lock } from "lucide-react";
 import { ApiError, api, apiBytes, apiJson, messageOf } from "@/lib/api";
+import { readPaste } from "@/lib/clipboard";
 import { formatBytes, mapPool, retentionLabel } from "@/lib/format";
 import { useLiveSync } from "@/lib/sync";
 import type { ItemMeta, Me, Meta } from "@/lib/types";
@@ -227,6 +228,35 @@ export function DropPage({
     }
   }
 
+  async function pasteFromClipboard() {
+    setComposeError("");
+    try {
+      const pasted = await readPaste();
+      if (pasted.kind === "text") {
+        setBusy("Encrypting text…");
+        await savePlain({
+          kind: "text",
+          name: "",
+          mime: "text/plain",
+          body: new TextEncoder().encode(pasted.text),
+          text: pasted.text,
+        });
+        return;
+      }
+      setBusy(`Encrypting ${pasted.name}…`);
+      await savePlain({
+        kind: "file",
+        name: pasted.name,
+        mime: pasted.mime,
+        body: pasted.body,
+      });
+    } catch (error) {
+      setComposeError(messageOf(error));
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function saveFiles(files: FileList | File[]) {
     const list = [...files];
     if (list.length === 0) return;
@@ -412,9 +442,14 @@ export function DropPage({
                       }
                     }}
                   />
-                  <Button type="submit" disabled={Boolean(busy)}>
-                    {busy.startsWith("Encrypting text") ? busy : "Save text"}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="submit" disabled={Boolean(busy)}>
+                      {busy.startsWith("Encrypting text") ? busy : "Save text"}
+                    </Button>
+                    <Button type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void pasteFromClipboard()}>
+                      Paste
+                    </Button>
+                  </div>
                 </form>
                 <div
                   className={`grid place-items-center rounded-xl border border-dashed px-4 py-8 text-center ${
