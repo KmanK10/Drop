@@ -8,7 +8,9 @@ import {
   clipboardFileKind,
   copyFileItem,
   imageWritePlan,
+  readPaste,
   type CopyEnv,
+  type PasteEnv,
 } from "../src/client/lib/clipboard.ts";
 import { daysLeft, formatWhen } from "../src/client/lib/format.ts";
 import { utf8 } from "../src/shared/bytes.ts";
@@ -352,5 +354,130 @@ describe("copyFileItem", () => {
   it("stays in the browser: no fetch, object URL, or download", () => {
     const source = readFileSync(new URL("../src/client/lib/clipboard.ts", import.meta.url), "utf8");
     expect(source).not.toMatch(/\bfetch\s*\(|createObjectURL|\.download\b|XMLHttpRequest|sendBeacon/);
+  });
+});
+
+function pasteEnv(overrides: Partial<PasteEnv> = {}): PasteEnv {
+  return {
+    async readText() {
+      return "";
+    },
+    async readItems() {
+      return [];
+    },
+    async pngFrom(blob) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      return new Blob([Uint8Array.of(0x89, 0x50, 0x4e, 0x47, ...bytes)], { type: "image/png" });
+    },
+    ...overrides,
+  };
+}
+
+describe("readPaste", () => {
+  it("prefers non-empty clipboard text, matching desktop paste", async () => {
+    const result = await readPaste(
+      pasteEnv({
+        async readText() {
+          return "  hello from clipboard  ";
+        },
+        async readItems() {
+          throw new Error("should not read items when text is present");
+        },
+      }),
+    );
+    expect(result).toEqual({ kind: "text", text: "  hello from clipboard  " });
+  });
+
+  it("skips blank text and uploads a PNG image as pasted.png", async () => {
+    const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 1, 2, 3);
+    const result = await readPaste(
+      pasteEnv({
+        async readText() {
+          return "   \n";
+        },
+        async readItems() {
+          return [
+            {
+              types: ["image/png"],
+              async getType(type) {
+                expect(type).toBe("image/png");
+                return new Blob([png], { type: "image/png" });
+              },
+            },
+          ];
+        },
+      }),
+    );
+    expect(result).toEqual({ kind: "image", name: "pasted.png", mime: "image/png", body: png });
+  });
+
+  it("converts a non-PNG clipboard image to PNG", async () => {
+    const jpeg = Uint8Array.of(0xff, 0xd8, 0xff);
+    const result = await readPaste(
+      pasteEnv({
+        async readItems() {
+          return [
+            {
+              types: ["image/jpeg"],
+              async getType() {
+                return new Blob([jpeg], { type: "image/jpeg" });
+              },
+            },
+          ];
+        },
+      }),
+    );
+    expect(result.kind).toBe("image");
+    if (result.kind !== "image") return;
+    expect(result.name).toBe("pasted.png");
+    expect(result.mime).toBe("image/png");
+    expect(result.body[0]).toBe(0x89);
+    expect([...result.body.slice(4)]).toEqual([...jpeg]);
+  });
+
+  it("falls through to an image when readText fails", async () => {
+    const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 9);
+    const result = await readPaste(
+      pasteEnv({
+        async readText() {
+          throw new Error("no text");
+        },
+        async readItems() {
+          return [
+            {
+              types: ["text/plain", "image/png"],
+              async getType(type) {
+                expect(type).toBe("image/png");
+                return new Blob([png], { type: "image/png" });
+              },
+            },
+          ];
+        },
+      }),
+    );
+    expect(result).toEqual({ kind: "image", name: "pasted.png", mime: "image/png", body: png });
+  });
+
+  it("reports empty and unreadable clipboards with desktop wording", async () => {
+    await expect(readPaste(pasteEnv())).rejects.toThrow("The clipboard is empty.");
+    await expect(
+      readPaste(
+        pasteEnv({
+          async readText() {
+            throw new Error("denied");
+          },
+          async readItems() {
+            throw new Error("denied");
+          },
+        }),
+      ),
+    ).rejects.toThrow("Couldn't read the clipboard.");
+  });
+
+  it("puts Paste beside Save text on the web clipboard form", () => {
+    const source = readFileSync(new URL("../src/client/pages/DropPage.tsx", import.meta.url), "utf8");
+    expect(source).toMatch(/Save text[\s\S]*?\bPaste\b/);
+    expect(source).toMatch(/readPaste/);
+    expect(source).toMatch(/pasteFromClipboard/);
   });
 });
