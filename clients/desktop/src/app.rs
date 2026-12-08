@@ -1579,6 +1579,11 @@ impl DropApp {
                 ctx.request_repaint();
                 return;
             }
+            crate::options::WindowsOption::StartAtLogin => {
+                crate::win_startup::toggle();
+                ctx.request_repaint();
+                return;
+            }
             crate::options::WindowsOption::Hello => TrayAction::SetBiometric(!crate::biometric::enrolled()),
             crate::options::WindowsOption::Pin => TrayAction::SetPin(!crate::pin::enrolled()),
             crate::options::WindowsOption::ChangePin => TrayAction::ChangePin,

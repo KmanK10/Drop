@@ -8,7 +8,9 @@ if ! command -v makensis >/dev/null 2>&1; then
   echo "makensis is required. On Debian or Ubuntu: sudo apt install nsis" >&2
   exit 1
 fi
-if grep -E 'CurrentVersion\\Run|RunOnce' desktop/drop.nsi >/dev/null; then
+# Install must not write a Run/RunOnce value. Uninstall may delete the Drop Run
+# value that Options → Start at login created.
+if grep -E 'WriteReg.*(CurrentVersion\\Run|RunOnce)|CreateShortCut.*\\Startup' desktop/drop.nsi >/dev/null; then
   echo "The installer must not start Drop at login." >&2
   exit 1
 fi
