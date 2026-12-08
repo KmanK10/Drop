@@ -128,23 +128,121 @@ fi
 # Eight-byte bundle signature so Finder treats this as an application.
 printf 'APPL????' > "$app/Contents/PkgInfo"
 
-# Build the image by writing onto a mounted volume. Creating the Applications
-# symlink there keeps hdiutil from copying the real Applications folder.
+# Build a read-write image, stage Drop.app + Applications, then let Finder write
+# the installer layout (.DS_Store + background). Mount under /Volumes so Finder
+# AppleScript can see the volume; a custom mountpoint skips that.
+# Icon centers match desktop/dmg-background.png / make-dmg-background.py.
+volname="Drop"
+bg_src="desktop/dmg-background.png"
+if [ ! -f "$bg_src" ]; then
+  echo "Missing $bg_src. Run: python3 desktop/make-dmg-background.py" >&2
+  exit 1
+fi
+if command -v python3 >/dev/null 2>&1; then
+  python3 desktop/make-dmg-background.py --check
+fi
+
+# Clear a leftover Drop volume so we do not attach as "Drop 1".
+if [ -d "/Volumes/$volname" ]; then
+  hdiutil detach "/Volumes/$volname" -force >/dev/null 2>&1 || true
+fi
+
 scratch="$stage/rw.dmg"
-mount="$stage/mnt"
-mkdir -p "$mount"
-hdiutil create -size 256m -fs HFS+ -volname "Drop" -ov "$scratch" >/dev/null
-hdiutil attach -mountpoint "$mount" -readwrite -noverify -noautoopen "$scratch" >/dev/null
+hdiutil create -size 256m -fs HFS+ -volname "$volname" -ov "$scratch" >/dev/null
+attach_out="$(hdiutil attach -readwrite -noverify -noautoopen "$scratch")"
+mount="$(printf '%s\n' "$attach_out" | sed -n 's/.*\(\/Volumes\/.*\)$/\1/p' | tail -1)"
+device="$(printf '%s\n' "$attach_out" | awk '/^\/dev\// { print $1; exit }')"
+if [ -z "$mount" ] || [ ! -d "$mount" ]; then
+  echo "hdiutil did not mount $volname under /Volumes." >&2
+  printf '%s\n' "$attach_out" >&2
+  exit 1
+fi
+# Real volume name Finder sees (usually Drop; Drop 1 if something collided).
+mounted_name="$(basename "$mount")"
 cleanup_mount() {
-  hdiutil detach "$mount" >/dev/null 2>&1 || hdiutil detach -force "$mount" >/dev/null 2>&1 || true
+  if [ -n "${device:-}" ]; then
+    hdiutil detach "$device" >/dev/null 2>&1 || hdiutil detach -force "$device" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${mount:-}" ]; then
+    hdiutil detach "$mount" >/dev/null 2>&1 || hdiutil detach -force "$mount" >/dev/null 2>&1 || true
+  fi
   rm -rf "$stage"
 }
 trap cleanup_mount EXIT
 
 cp -R "$app" "$mount/Drop.app"
+# Symlink, not a copy of /Applications. Finder still shows the folder tile.
 ln -s /Applications "$mount/Applications"
+
+mkdir -p "$mount/.background"
+cp "$bg_src" "$mount/.background/background.png"
+if command -v SetFile >/dev/null 2>&1; then
+  SetFile -a V "$mount/.background" || true
+else
+  chflags hidden "$mount/.background" 2>/dev/null || true
+fi
+
+# Window 660x400; Drop.app left well; Applications right well; large Drag arrow between.
+# Coordinates are logical points and must stay aligned with make-dmg-background.py.
+if ! osascript <<OSA
+tell application "Finder"
+  tell disk "$mounted_name"
+    open
+    delay 1
+    set current view of container window to icon view
+    set toolbar visible of container window to false
+    set statusbar visible of container window to false
+    set the bounds of container window to {200, 120, 860, 520}
+    set opts to the icon view options of container window
+    set arrangement of opts to not arranged
+    set icon size of opts to 128
+    set text size of opts to 12
+    set background picture of opts to file ".background:background.png"
+    set position of item "Drop.app" of container window to {160, 190}
+    set position of item "Applications" of container window to {500, 190}
+    try
+      set position of item ".background" of container window to {10000, 10000}
+    end try
+    close
+    open
+    update without registering applications
+    delay 2
+    set the bounds of container window to {200, 120, 860, 520}
+  end tell
+end tell
+OSA
+then
+  echo "Finder could not style the disk image window. The .dmg will still open, but without the drag layout." >&2
+else
+  # Finder writes .DS_Store asynchronously; detaching early drops the layout.
+  i=0
+  while [ "$i" -lt 20 ]; do
+    if [ -f "$mount/.DS_Store" ]; then
+      break
+    fi
+    i=$((i + 1))
+    sleep 1
+  done
+  if [ ! -f "$mount/.DS_Store" ]; then
+    echo "Finder did not write .DS_Store; the drag layout may be missing." >&2
+  fi
+fi
+
 sync
-hdiutil detach "$mount" >/dev/null
+# Finder sometimes holds the volume briefly after writing .DS_Store.
+i=0
+while [ "$i" -lt 20 ]; do
+  if hdiutil detach "$device" >/dev/null 2>&1; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+  if [ "$i" -eq 20 ]; then
+    hdiutil detach -force "$device" >/dev/null 2>&1 || hdiutil detach -force "$mount" >/dev/null 2>&1 || true
+  fi
+done
+device=""
+mount=""
 trap 'rm -rf "$stage"' EXIT
 
 out="target/release/Drop.dmg"
@@ -154,6 +252,6 @@ hdiutil convert "$scratch" -format UDZO -ov -o "${out%.dmg}" >/dev/null
 
 echo "Built $out"
 echo "Open it with: open \"$out\""
-echo "Drag Drop onto Applications, then open Drop from the Applications folder."
+echo "Drag Drop onto Applications in the installer window, then open Drop from the Applications folder."
 echo "The menu-bar icon stays up. The Dock icon is there while the window is open or minimized; drop a file on it to upload. Closing the window removes the Dock icon."
 echo "Opening the bare executable under target/ launches Terminal; use the disk image instead."
