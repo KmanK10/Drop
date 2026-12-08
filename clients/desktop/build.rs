@@ -30,11 +30,16 @@ fn main() {
     let ico = out_dir.join("Drop.ico");
     write_icon(&ico);
 
-    // OUT_DIR is target/<triple>/<profile>/build/drop-desktop-<hash>/out.
     // The installer reads Drop.ico from the profile directory, next to the exe.
+    // Older Cargo used .../<profile>/build/<crate-hash>/out; current Cargo adds
+    // a unit directory under build/. Walk up to the build/ ancestor, then one
+    // more step to the profile directory.
     let mut beside_exe = out_dir.clone();
-    beside_exe.pop();
-    beside_exe.pop();
+    while beside_exe.file_name().and_then(|name| name.to_str()) != Some("build") {
+        if !beside_exe.pop() {
+            panic!("OUT_DIR {} has no build/ ancestor", out_dir.display());
+        }
+    }
     beside_exe.pop();
     beside_exe.push("Drop.ico");
     fs::copy(&ico, &beside_exe).unwrap_or_else(|error| {

@@ -30,11 +30,11 @@ ShowUninstDetails show
 BrandingText "Drop"
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.0.1.0"
 VIAddVersionKey "ProductName" "Drop"
 VIAddVersionKey "FileDescription" "Drop Setup"
-VIAddVersionKey "FileVersion" "1.0.0"
-VIAddVersionKey "ProductVersion" "1.0.0"
+VIAddVersionKey "FileVersion" "1.0.1"
+VIAddVersionKey "ProductVersion" "1.0.1"
 VIAddVersionKey "LegalCopyright" "MIT"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -62,7 +62,7 @@ Section "Drop"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "DisplayName" "Drop"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "DisplayIcon" "$INSTDIR\Drop.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "Publisher" "Drop"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "DisplayVersion" "1.0.1"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "InstallLocation" "$INSTDIR"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop" "NoModify" 1
