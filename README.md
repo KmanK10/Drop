@@ -27,7 +27,7 @@ The Mac and Windows downloads are not yet signed by a known developer, so the fi
 
 ## Run
 
-One container, published as `ghcr.io/kmank10/drop` for linux/amd64 and linux/arm64. Tags follow the release: `1.0.0`, `1.0`, `1`, and `latest`. The setup secret is not baked into the image. Until the first admin exists, `SETUP_SECRET` must be at least 16 characters. After that it is ignored.
+One container, published as `ghcr.io/kmank10/drop` for linux/amd64 and linux/arm64. Tags follow the release: `1.0.2`, `1.0`, `1`, and `latest`. The setup secret is not baked into the image. Until the first admin exists, `SETUP_SECRET` must be at least 16 characters. After that it is ignored.
 
 Get `docker-compose.yml` and `env.example` from the [latest release](https://github.com/KmanK10/Drop/releases/latest), or from this repository, into one folder. Then:
 
@@ -52,7 +52,7 @@ docker run --rm -p 8080:8080 \
   -e COOKIE_SECURE=false \
   -e TRUST_PROXY=false \
   -v drop-data:/data \
-  ghcr.io/kmank10/drop:1.0.0
+  ghcr.io/kmank10/drop:1.0.2
 ```
 
 ### Build from source
@@ -60,7 +60,7 @@ docker run --rm -p 8080:8080 \
 If you would rather not use the published image, clone this repository at a release tag and build it yourself. If `docker-compose.yml` in that checkout has an `image:` line, comment it out and uncomment `build: .` (the v1.0.0 tag already uses `build: .`). Then:
 
 ```bash
-git clone --branch v1.0.0 https://github.com/KmanK10/Drop.git
+git clone --branch v1.0.2 https://github.com/KmanK10/Drop.git
 cd Drop
 cp .env.example .env       # set SETUP_SECRET and PUBLIC_URL
 docker compose up -d --build
