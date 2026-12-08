@@ -2,7 +2,10 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-use drop_core::{CopyPayload, Downloaded, DropClient, DropError, Snapshot, UnlockMaterial};
+use drop_core::{
+    check_for_update, CopyPayload, Downloaded, DropClient, DropError, LatestRelease, Snapshot, UnlockMaterial,
+    UpdateCheck, PACKAGE_VERSION,
+};
 use zeroize::{Zeroize, Zeroizing};
 
 pub enum Command {
@@ -47,6 +50,9 @@ pub enum Command {
         username: String,
         pin: Zeroizing<String>,
     },
+    /// Ask GitHub for the latest public release. `prompted` is true when the
+    /// person chose Check for updates, so up-to-date and network errors surface.
+    CheckUpdate { prompted: bool },
     Shutdown {
         keep_session: bool,
     },
@@ -69,6 +75,10 @@ pub enum WorkerEvent {
     PinFailed { message: String },
     PasswordChanged { snapshot: Snapshot, pin_kept: bool },
     AccountDeleted,
+    /// A newer GitHub release exists. `prompted` mirrors the check that found it.
+    UpdateAvailable { prompted: bool, latest: LatestRelease },
+    /// Manual check finished with no update, or a launch check finished quietly.
+    UpdateStatus { prompted: bool, message: String },
 }
 
 pub fn spawn(rx: Receiver<Command>, tx: Sender<WorkerEvent>) -> std::thread::JoinHandle<()> {
@@ -274,6 +284,27 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                     }
                 }
             }
+            Command::CheckUpdate { prompted } => match check_for_update(PACKAGE_VERSION) {
+                Ok(UpdateCheck::Available { latest, .. }) => {
+                    let _ = tx.send(WorkerEvent::UpdateAvailable { prompted, latest });
+                }
+                Ok(UpdateCheck::UpToDate { current }) => {
+                    let message = if prompted {
+                        format!("Drop {current} is up to date.")
+                    } else {
+                        String::new()
+                    };
+                    let _ = tx.send(WorkerEvent::UpdateStatus { prompted, message });
+                }
+                Err(error) => {
+                    let message = if prompted {
+                        error.to_string()
+                    } else {
+                        String::new()
+                    };
+                    let _ = tx.send(WorkerEvent::UpdateStatus { prompted, message });
+                }
+            },
             Command::SignOut => {
                 if let Some(mut client) = client.take() {
                     client.sign_out();

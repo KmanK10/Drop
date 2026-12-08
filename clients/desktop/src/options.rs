@@ -16,6 +16,7 @@ pub enum WindowsOption {
     Pin,
     ChangePin,
     ChangePassword,
+    CheckUpdate,
     SignOut,
     DeleteAccount,
     Quit,
@@ -33,8 +34,8 @@ pub enum WindowsEntry {
 
 /// Close to notification area, Start at login, then Windows Hello when the PC
 /// has it, then PIN or Set PIN, Change PIN only when a PIN is set, Change
-/// password, Sign out, Delete account, and Quit. Close and Start at login are
-/// checked when those settings are on.
+/// password, Check for updates…, Sign out, Delete account, and Quit. Close and
+/// Start at login are checked when those settings are on.
 pub fn windows_menu(
     hello_available: bool,
     hello_on: bool,
@@ -83,6 +84,11 @@ pub fn windows_menu(
     items.push(WindowsEntry::Command {
         label: "Change password",
         command: WindowsOption::ChangePassword,
+        checked: false,
+    });
+    items.push(WindowsEntry::Command {
+        label: "Check for updates…",
+        command: WindowsOption::CheckUpdate,
         checked: false,
     });
     items.push(WindowsEntry::Divider);
@@ -192,12 +198,12 @@ mod tests {
         let with_hello_and_pin = picture(&windows_menu(true, true, true, true, true));
         assert_eq!(
             with_hello_and_pin,
-            "[x] Close to notification area | [x] Start at login | --- | [x] Windows Hello | [x] PIN | Change PIN | Change password | --- | Sign out | Delete account | --- | Quit"
+            "[x] Close to notification area | [x] Start at login | --- | [x] Windows Hello | [x] PIN | Change PIN | Change password | Check for updates… | --- | Sign out | Delete account | --- | Quit"
         );
         let plain = picture(&windows_menu(false, false, false, false, false));
         assert_eq!(
             plain,
-            "Close to notification area | Start at login | --- | Set PIN | Change password | --- | Sign out | Delete account | --- | Quit"
+            "Close to notification area | Start at login | --- | Set PIN | Change password | Check for updates… | --- | Sign out | Delete account | --- | Quit"
         );
         assert!(!plain.contains("Open"));
         assert!(!plain.contains("Change PIN"));

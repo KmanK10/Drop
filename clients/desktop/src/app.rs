@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use drop_core::{
     days_left, format_bytes, load_settings, now_ms, retention_label, save_settings, Account, CopyPayload, ItemSummary,
-    Settings,
+    LatestRelease, Settings, PACKAGE_VERSION,
 };
 use eframe::egui::{
     self, Align, Button, CentralPanel, Color32, Context, Frame, Layout, Margin, RichText, ScrollArea, Stroke,
@@ -181,6 +181,8 @@ struct DropApp {
     rx: Receiver<WorkerEvent>,
     worker: Option<std::thread::JoinHandle<()>>,
     tray: Option<TrayHandle>,
+    /// Newer GitHub release, when the silent launch check or a menu check found one.
+    update: Option<LatestRelease>,
 }
 
 struct TrayHandle {
@@ -200,12 +202,13 @@ impl Drop for TrayHandle {
 impl DropApp {
     fn new(settings: Settings, settings_path: PathBuf) -> Self {
         crate::window_prefs::load();
+        crate::update_prefs::load();
         let (tx, worker_rx) = mpsc::channel();
         let (event_tx, rx) = mpsc::channel();
         let ui_tx = event_tx.clone();
         let worker = worker::spawn(worker_rx, event_tx);
         let returning = !settings.server_url.trim().is_empty() && !settings.username.trim().is_empty();
-        Self {
+        let mut app = Self {
             settings_path,
             server: settings.server_url,
             username: settings.username,
@@ -251,7 +254,18 @@ impl DropApp {
             rx,
             worker: Some(worker),
             tray: None,
+            update: None,
+        };
+        app.request_update_check(false);
+        app
+    }
+
+    fn request_update_check(&mut self, prompted: bool) {
+        if prompted {
+            self.error.clear();
+            self.status = "Checking for updates…".into();
         }
+        self.send(Command::CheckUpdate { prompted });
     }
 
     fn send(&mut self, command: Command) {
@@ -322,6 +336,10 @@ impl DropApp {
             TrayAction::ChangePin => self.open_form(ctx, AccountForm::ChangePin),
             TrayAction::ChangePassword => self.open_form(ctx, AccountForm::ChangePassword),
             TrayAction::DeleteAccount => self.open_form(ctx, AccountForm::DeleteAccount),
+            TrayAction::CheckUpdate => {
+                show_window(ctx);
+                self.request_update_check(true);
+            }
             TrayAction::Dropped(paths) => {
                 show_window(ctx);
                 if self.account.is_none() {
@@ -512,6 +530,35 @@ impl DropApp {
                     }
                 }
                 file.bytes.zeroize();
+            }
+            WorkerEvent::UpdateAvailable { prompted, latest } => {
+                let snoozed = crate::update_prefs::snoozed_version();
+                if !prompted && snoozed.as_deref() == Some(latest.version.as_str()) {
+                    return;
+                }
+                self.update = Some(latest);
+                self.status.clear();
+                if prompted {
+                    self.error.clear();
+                    show_window(ctx);
+                }
+                self.update_tooltip();
+            }
+            WorkerEvent::UpdateStatus { prompted, message } => {
+                if prompted {
+                    self.update = None;
+                    if message.starts_with("Drop ") && message.contains("up to date") {
+                        self.error.clear();
+                        self.status = message;
+                    } else if !message.is_empty() {
+                        self.status.clear();
+                        self.error = message;
+                    }
+                    show_window(ctx);
+                } else if self.update.is_none() && !message.is_empty() {
+                    self.status = message;
+                }
+                self.update_tooltip();
             }
         }
     }
@@ -819,12 +866,42 @@ impl DropApp {
         let Some(tray) = &self.tray else {
             return;
         };
-        let tip = if let Some(account) = &self.account {
+        let tip = if let Some(latest) = &self.update {
+            format!("Drop — update {} available", latest.version)
+        } else if let Some(account) = &self.account {
             format!("Drop — {}", account.username)
         } else {
             "Drop — sign in".into()
         };
         (tray.set_tooltip)(tip);
+    }
+
+    fn update_banner(&mut self, ui: &mut egui::Ui) {
+        let Some(latest) = self.update.clone() else {
+            return;
+        };
+        let colors = colors(ui);
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(format!(
+                "Drop {} is available. This copy is {}.",
+                latest.version, PACKAGE_VERSION
+            ))
+            .color(colors.ink)
+            .size(13.0),
+        );
+        ui.horizontal(|ui| {
+            if ui.add(primary_button("Open release", &colors)).clicked() {
+                if let Err(error) = open_release_page(&latest.html_url) {
+                    self.error = error;
+                }
+            }
+            if ui.add(Button::new("Later")).clicked() {
+                crate::update_prefs::snooze(&latest.version);
+                self.update = None;
+                self.update_tooltip();
+            }
+        });
     }
 
     fn submit_sign_in(&mut self) {
@@ -883,6 +960,7 @@ impl DropApp {
             }
             self.password_field(ui);
             self.http_note(ui);
+            self.update_banner(ui);
             notice(ui, &self.error, &self.status);
             ui.add_space(8.0);
             self.sign_in_button(ui, &colors);
@@ -906,6 +984,7 @@ impl DropApp {
         } else if self.pin_on && !self.use_password {
             self.pin_field(ui);
             self.http_note(ui);
+            self.update_banner(ui);
             notice(ui, &self.error, &self.status);
             self.biometric_unlock(ui, &colors, false);
             self.use_password_button(ui);
@@ -913,6 +992,7 @@ impl DropApp {
         } else {
             self.password_field(ui);
             self.http_note(ui);
+            self.update_banner(ui);
             notice(ui, &self.error, &self.status);
             ui.add_space(8.0);
             self.biometric_unlock(ui, &colors, true);
@@ -1117,6 +1197,7 @@ impl DropApp {
                 self.pick_files();
             }
         });
+        self.update_banner(ui);
         notice(ui, &self.error, &self.status);
         ui.add_space(8.0);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1588,11 +1669,39 @@ impl DropApp {
             crate::options::WindowsOption::Pin => TrayAction::SetPin(!crate::pin::enrolled()),
             crate::options::WindowsOption::ChangePin => TrayAction::ChangePin,
             crate::options::WindowsOption::ChangePassword => TrayAction::ChangePassword,
+            crate::options::WindowsOption::CheckUpdate => TrayAction::CheckUpdate,
             crate::options::WindowsOption::SignOut => TrayAction::SignOut,
             crate::options::WindowsOption::DeleteAccount => TrayAction::DeleteAccount,
             crate::options::WindowsOption::Quit => TrayAction::Quit,
         };
         self.on_tray(ctx, action);
+    }
+}
+
+fn open_release_page(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://github.com/") {
+        return Err("That release page is not on GitHub.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|_| "Couldn't open the release page.".to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|_| "Couldn't open the release page.".to_string())?;
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = url;
+        Err("Couldn't open the release page.".into())
     }
 }
 

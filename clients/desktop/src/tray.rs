@@ -25,6 +25,7 @@ pub enum TrayAction {
     ChangePin,
     ChangePassword,
     DeleteAccount,
+    CheckUpdate,
     Dropped(Vec<PathBuf>),
 }
 
