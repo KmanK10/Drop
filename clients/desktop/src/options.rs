@@ -1,5 +1,6 @@
 //! Items in the Windows window menu. The notification-area menu uses the same
-//! list after Open. The order matches the Mac Drop menu, without Open.
+//! list after Open. The order matches the Mac Drop menu, without Open, then
+//! adds Start at login under Close to notification area.
 //!
 //! The window shows these items in one title-bar menu. The labels are too wide
 //! to sit on the bar themselves, the way File and Edit do.
@@ -10,6 +11,7 @@ pub const WINDOW_MENU_LABEL: &str = "Options";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowsOption {
     CloseToNotification,
+    StartAtLogin,
     Hello,
     Pin,
     ChangePin,
@@ -29,16 +31,27 @@ pub enum WindowsEntry {
     Divider,
 }
 
-/// Close to notification area, then Windows Hello when the PC has it, then PIN
-/// or Set PIN, Change PIN only when a PIN is set, Change password, Sign out,
-/// Delete account, and Quit. Close is checked when hiding to the notification
-/// area is on.
-pub fn windows_menu(hello_available: bool, hello_on: bool, pin_on: bool, close_on: bool) -> Vec<WindowsEntry> {
+/// Close to notification area, Start at login, then Windows Hello when the PC
+/// has it, then PIN or Set PIN, Change PIN only when a PIN is set, Change
+/// password, Sign out, Delete account, and Quit. Close and Start at login are
+/// checked when those settings are on.
+pub fn windows_menu(
+    hello_available: bool,
+    hello_on: bool,
+    pin_on: bool,
+    close_on: bool,
+    start_at_login: bool,
+) -> Vec<WindowsEntry> {
     let mut items = vec![
         WindowsEntry::Command {
             label: "Close to notification area",
             command: WindowsOption::CloseToNotification,
             checked: close_on,
+        },
+        WindowsEntry::Command {
+            label: "Start at login",
+            command: WindowsOption::StartAtLogin,
+            checked: start_at_login,
         },
         WindowsEntry::Divider,
     ];
@@ -176,15 +189,15 @@ mod tests {
 
     #[test]
     fn menu_matches_the_mac_order_without_open() {
-        let with_hello_and_pin = picture(&windows_menu(true, true, true, true));
+        let with_hello_and_pin = picture(&windows_menu(true, true, true, true, true));
         assert_eq!(
             with_hello_and_pin,
-            "[x] Close to notification area | --- | [x] Windows Hello | [x] PIN | Change PIN | Change password | --- | Sign out | Delete account | --- | Quit"
+            "[x] Close to notification area | [x] Start at login | --- | [x] Windows Hello | [x] PIN | Change PIN | Change password | --- | Sign out | Delete account | --- | Quit"
         );
-        let plain = picture(&windows_menu(false, false, false, false));
+        let plain = picture(&windows_menu(false, false, false, false, false));
         assert_eq!(
             plain,
-            "Close to notification area | --- | Set PIN | Change password | --- | Sign out | Delete account | --- | Quit"
+            "Close to notification area | Start at login | --- | Set PIN | Change password | --- | Sign out | Delete account | --- | Quit"
         );
         assert!(!plain.contains("Open"));
         assert!(!plain.contains("Change PIN"));

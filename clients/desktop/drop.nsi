@@ -15,7 +15,7 @@ RequestExecutionLevel user
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_WELCOMEPAGE_TITLE "Install Drop"
-!define MUI_WELCOMEPAGE_TEXT "This installs Drop for the current Windows account and adds Drop to the Start menu.$\r$\n$\r$\nDrop does not start when you sign in. The server address and username stay in your AppData folder, the same place the portable program uses. Quit Drop if it is already open."
+!define MUI_WELCOMEPAGE_TEXT "This installs Drop for the current Windows account and adds Drop to the Start menu.$\r$\n$\r$\nThis installer does not start Drop when you sign in. After install, turn on Start at login in Drop's Options menu if you want that. The server address and username stay in your AppData folder, the same place the portable program uses. Quit Drop if it is already open."
 !define MUI_ABORTWARNING
 
 !include "MUI2.nsh"
@@ -75,4 +75,5 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Drop"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Drop"
 SectionEnd

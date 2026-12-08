@@ -47,6 +47,7 @@ const ID_PASSWORD: usize = 105;
 const ID_SIGNOUT: usize = 106;
 const ID_DELETE: usize = 107;
 const ID_QUIT: usize = 108;
+const ID_START_LOGIN: usize = 109;
 
 const CLASS: &str = "DropMenuBar";
 const OPEN_MENU: u32 = 0x8001;
@@ -369,6 +370,7 @@ unsafe fn fill_popup(popup: HMENU) {
         crate::biometric::enrolled(),
         crate::pin::enrolled(),
         crate::window_prefs::close_to_menu_bar(),
+        crate::win_startup::enabled(),
     ) {
         match entry {
             crate::options::WindowsEntry::Divider => {
@@ -386,6 +388,7 @@ unsafe fn fill_popup(popup: HMENU) {
 fn command_id(command: WindowsOption) -> usize {
     match command {
         WindowsOption::CloseToNotification => ID_CLOSE,
+        WindowsOption::StartAtLogin => ID_START_LOGIN,
         WindowsOption::Hello => ID_HELLO,
         WindowsOption::Pin => ID_PIN,
         WindowsOption::ChangePin => ID_CHANGE_PIN,
@@ -399,6 +402,7 @@ fn command_id(command: WindowsOption) -> usize {
 fn option_from_id(id: usize) -> Option<WindowsOption> {
     Some(match id {
         ID_CLOSE => WindowsOption::CloseToNotification,
+        ID_START_LOGIN => WindowsOption::StartAtLogin,
         ID_HELLO => WindowsOption::Hello,
         ID_PIN => WindowsOption::Pin,
         ID_CHANGE_PIN => WindowsOption::ChangePin,

@@ -33,16 +33,16 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CallNextHookEx, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DispatchMessageW, EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowTextW,
-    GetWindowThreadProcessId, ICON_BIG, IMAGE_ICON, IsIconic, LoadImageW, LR_DEFAULTCOLOR, MF_CHECKED, MF_SEPARATOR,
-    MB_ICONINFORMATION, MB_OK, MF_STRING, MSG, MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage, RegisterClassW,
-    SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, DestroyIcon, HHOOK, HICON, HMENU, ICONINFO, LWA_ALPHA,
-    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, WH_MOUSE_LL, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_GETICON,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_USER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    AllowSetForegroundWindow, AppendMenuW, CallNextHookEx, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
+    DefWindowProcW, DestroyMenu, DispatchMessageW, EnumWindows, FindWindowW, GetClassNameW, GetCursorPos,
+    GetForegroundWindow, GetMessageW, GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, IMAGE_ICON, IsIconic,
+    LoadImageW, LR_DEFAULTCOLOR, MF_CHECKED, MF_SEPARATOR, MB_ICONINFORMATION, MB_OK, MF_STRING, MSG, MSLLHOOKSTRUCT,
+    PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, DestroyIcon,
+    HHOOK, HICON, HMENU, ICONINFO, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE,
+    SW_SHOW, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, WH_MOUSE_LL, WM_APP,
+    WM_CONTEXTMENU, WM_DESTROY, WM_GETICON, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_USER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, GetAsyncKeyState, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_LBUTTON, VK_MENU,
@@ -55,6 +55,8 @@ const CALLBACK: u32 = WM_APP + 1;
 const TIP_MSG: u32 = WM_APP + 2;
 const QUIT_MSG: u32 = WM_APP + 3;
 const SHOW_MENU: u32 = WM_APP + 4;
+/// Second Drop.exe asks the running tray window to show the GUI.
+const ACTIVATE_MSG: u32 = WM_APP + 5;
 const ID_OPEN: usize = 1;
 const ID_HELLO: usize = 2;
 const ID_PIN: usize = 3;
@@ -64,6 +66,7 @@ const ID_QUIT: usize = 6;
 const ID_CHANGE_PIN: usize = 7;
 const ID_PASSWORD: usize = 8;
 const ID_DELETE: usize = 9;
+const ID_START_LOGIN: usize = 10;
 
 /// Window and icon handles are thread-safe values. The tray thread creates them
 /// and the UI thread only posts messages to the window.
@@ -157,17 +160,30 @@ fn claim_single_instance() -> Result<(), String> {
         let handle = windows::Win32::System::Threading::CreateMutexW(None, BOOL(1), w!("Local\\KieferMenardDrop"))
             .map_err(|error| error.to_string())?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let _ = windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
-                None,
-                w!("Drop is already running in the notification area."),
-                w!("Drop"),
-                MB_OK | MB_ICONINFORMATION,
-            );
+            activate_running_instance();
             std::process::exit(0);
         }
+        // Keep the mutex handle for the process so a second Drop sees it.
         let _ = handle;
     }
     Ok(())
+}
+
+/// Ask the running Drop to show its window. Start or Search launch already gave
+/// this process foreground rights, so AllowSetForegroundWindow lets the tray
+/// thread take focus when it handles ACTIVATE_MSG.
+fn activate_running_instance() {
+    unsafe {
+        let Ok(hwnd) = FindWindowW(w!("DropTrayWindow"), PCWSTR::null()) else {
+            return;
+        };
+        let mut pid = 0u32;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 {
+            let _ = AllowSetForegroundWindow(pid);
+        }
+        let _ = PostMessageW(hwnd, ACTIVATE_MSG, WPARAM(0), LPARAM(0));
+    }
 }
 
 fn tray_thread(tx: Sender<TrayAction>, wake: impl Fn() + Send + 'static, ready: Sender<Result<SendHandle, String>>) -> Result<(), String> {
@@ -309,6 +325,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         show_tray_menu(hwnd);
         return LRESULT(0);
     }
+    if msg == ACTIVATE_MSG {
+        deliver(TrayAction::Open);
+        return LRESULT(0);
+    }
     if msg == TIP_MSG {
         apply_tip();
         return LRESULT(0);
@@ -423,6 +443,7 @@ fn popup_menu(hwnd: HWND) -> Option<TrayAction> {
             crate::biometric::enrolled(),
             crate::pin::enrolled(),
             crate::window_prefs::close_to_menu_bar(),
+            crate::win_startup::enabled(),
         ) {
             match entry {
                 crate::options::WindowsEntry::Divider => append_separator(menu),
@@ -463,6 +484,10 @@ fn popup_menu(hwnd: HWND) -> Option<TrayAction> {
                 crate::window_prefs::toggle();
                 None
             }
+            ID_START_LOGIN => {
+                crate::win_startup::toggle();
+                None
+            }
             ID_QUIT => Some(TrayAction::Quit),
             _ => None,
         }
@@ -472,6 +497,7 @@ fn popup_menu(hwnd: HWND) -> Option<TrayAction> {
 fn command_id(command: crate::options::WindowsOption) -> usize {
     match command {
         crate::options::WindowsOption::CloseToNotification => ID_CLOSE,
+        crate::options::WindowsOption::StartAtLogin => ID_START_LOGIN,
         crate::options::WindowsOption::Hello => ID_HELLO,
         crate::options::WindowsOption::Pin => ID_PIN,
         crate::options::WindowsOption::ChangePin => ID_CHANGE_PIN,
