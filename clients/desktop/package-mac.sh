@@ -129,18 +129,10 @@ fi
 printf 'APPL????' > "$app/Contents/PkgInfo"
 
 # Build a read-write image, stage Drop.app + Applications, then let Finder write
-# the installer layout (.DS_Store + background). Mount under /Volumes so Finder
-# AppleScript can see the volume; a custom mountpoint skips that.
-# Icon centers match desktop/dmg-background.png / make-dmg-background.py.
+# the installer layout (.DS_Store). Mount under /Volumes so Finder AppleScript
+# can see the volume; a custom mountpoint skips that. No custom background
+# picture — Finder's default window fill is enough until branded art lands.
 volname="Drop"
-bg_src="desktop/dmg-background.png"
-if [ ! -f "$bg_src" ]; then
-  echo "Missing $bg_src. Run: python3 desktop/make-dmg-background.py" >&2
-  exit 1
-fi
-if command -v python3 >/dev/null 2>&1; then
-  python3 desktop/make-dmg-background.py --check
-fi
 
 # Clear a leftover Drop volume so we do not attach as "Drop 1".
 if [ -d "/Volumes/$volname" ]; then
@@ -174,16 +166,8 @@ cp -R "$app" "$mount/Drop.app"
 # Symlink, not a copy of /Applications. Finder still shows the folder tile.
 ln -s /Applications "$mount/Applications"
 
-mkdir -p "$mount/.background"
-cp "$bg_src" "$mount/.background/background.png"
-if command -v SetFile >/dev/null 2>&1; then
-  SetFile -a V "$mount/.background" || true
-else
-  chflags hidden "$mount/.background" 2>/dev/null || true
-fi
-
-# Window 660x400; Drop.app left well; Applications right well; large Drag arrow between.
-# Coordinates are logical points and must stay aligned with make-dmg-background.py.
+# Window 660x400; Drop.app left; Applications right — drag-to-install spacing.
+# Default Finder background (no picture); keep icon positions for a clear drag.
 if ! osascript <<OSA
 tell application "Finder"
   tell disk "$mounted_name"
@@ -197,12 +181,11 @@ tell application "Finder"
     set arrangement of opts to not arranged
     set icon size of opts to 128
     set text size of opts to 12
-    set background picture of opts to file ".background:background.png"
+    try
+      set background picture of opts to none
+    end try
     set position of item "Drop.app" of container window to {160, 190}
     set position of item "Applications" of container window to {500, 190}
-    try
-      set position of item ".background" of container window to {10000, 10000}
-    end try
     close
     open
     update without registering applications
