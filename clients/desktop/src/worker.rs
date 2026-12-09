@@ -239,7 +239,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                 let Some(active) = client.as_mut() else {
                     current.zeroize();
                     next.zeroize();
-                    let _ = tx.send(interrupt_error("Sign in before changing the password.".into()));
+                    let _ = tx.send(interrupt_error("Sign in before changing the password."));
                     continue;
                 };
                 match active.change_password(current.as_str(), next.as_str()) {
@@ -378,7 +378,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
             }
             Command::UploadPaths(paths) => {
                 let Some(client) = client.as_mut() else {
-                    let _ = tx.send(interrupt_error("Sign in before dropping files.".into()));
+                    let _ = tx.send(interrupt_error("Sign in before dropping files."));
                     continue;
                 };
                 let mut last = None;
@@ -489,7 +489,7 @@ fn restore_material(
     };
     material.zeroize();
     if decoded.username != username {
-        let _ = tx.send(interrupt_error("Enter your password.".into()));
+        let _ = tx.send(interrupt_error("Enter your password."));
         return;
     }
     let _ = tx.send(WorkerEvent::Status("Unlocking…".into()));
