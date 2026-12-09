@@ -385,16 +385,22 @@ impl DropApp {
                     self.busy = false;
                 }
             }
-            WorkerEvent::Error(error) => {
+            WorkerEvent::Error { message, surface } => {
                 self.refresh_biometrics = false;
                 self.biometrics = biometric::enrolled();
                 self.busy = false;
                 self.status.clear();
                 if self.form == AccountForm::None {
-                    self.error = error;
-                    show_window(ctx);
+                    self.error = message;
+                    self.update_tooltip();
+                    // Quiet background failures (offline refresh, etc.) stay in
+                    // the tray / in-app notice. Only interrupt when the person
+                    // must act or just triggered the failing action.
+                    if crate::focus::error_steals_focus(surface) {
+                        show_window(ctx);
+                    }
                 } else {
-                    self.form_error = error;
+                    self.form_error = message;
                 }
             }
             WorkerEvent::BiometricMaterial(bytes) => {
@@ -452,7 +458,10 @@ impl DropApp {
                 self.note_returning();
                 self.http = self.server.trim().starts_with("http://");
                 self.update_tooltip();
-                show_window(ctx);
+                // Session gone: the person must sign in again.
+                if crate::focus::critical_account_event_steals_focus() {
+                    show_window(ctx);
+                }
             }
             WorkerEvent::AccountDeleted => self.account_deleted(ctx),
             WorkerEvent::Copy(payload) => {
@@ -795,7 +804,9 @@ impl DropApp {
         self.note_returning();
         self.http = self.server.trim().starts_with("http://");
         self.update_tooltip();
-        show_window(ctx);
+        if crate::focus::critical_account_event_steals_focus() {
+            show_window(ctx);
+        }
     }
 
     fn note_returning(&mut self) {
@@ -869,7 +880,11 @@ impl DropApp {
         let tip = if let Some(latest) = &self.update {
             format!("Drop — update {} available", latest.version)
         } else if let Some(account) = &self.account {
-            format!("Drop — {}", account.username)
+            if let Some(issue) = crate::focus::tray_issue_label(&self.error) {
+                format!("Drop — {issue}")
+            } else {
+                format!("Drop — {}", account.username)
+            }
         } else {
             "Drop — sign in".into()
         };

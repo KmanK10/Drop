@@ -58,10 +58,12 @@ pub enum Command {
     },
 }
 
+pub use crate::focus::ErrorSurface;
+
 pub enum WorkerEvent {
     Snapshot(Snapshot),
     Status(String),
-    Error(String),
+    Error { message: String, surface: ErrorSurface },
     SignedOut,
     Copy(CopyPayload),
     Download(Downloaded),
@@ -79,6 +81,20 @@ pub enum WorkerEvent {
     UpdateAvailable { prompted: bool, latest: LatestRelease },
     /// Manual check finished with no update, or a launch check finished quietly.
     UpdateStatus { prompted: bool, message: String },
+}
+
+fn interrupt_error(message: impl Into<String>) -> WorkerEvent {
+    WorkerEvent::Error {
+        message: message.into(),
+        surface: ErrorSurface::Interrupt,
+    }
+}
+
+fn quiet_error(message: impl Into<String>) -> WorkerEvent {
+    WorkerEvent::Error {
+        message: message.into(),
+        surface: ErrorSurface::Quiet,
+    }
 }
 
 pub fn spawn(rx: Receiver<Command>, tx: Sender<WorkerEvent>) -> std::thread::JoinHandle<()> {
@@ -112,7 +128,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
             }
             Command::PrepareBiometric => {
                 let Some(current) = client.as_ref() else {
-                    let _ = tx.send(WorkerEvent::Error(DropError::Locked.to_string()));
+                    let _ = tx.send(interrupt_error(DropError::Locked.to_string()));
                     continue;
                 };
                 match current.unlock_material().and_then(|material| material.encode()) {
@@ -120,7 +136,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                         let _ = tx.send(WorkerEvent::BiometricMaterial(bytes));
                     }
                     Err(error) => {
-                        let _ = tx.send(WorkerEvent::Error(error.to_string()));
+                        let _ = tx.send(interrupt_error(error.to_string()));
                     }
                 }
             }
@@ -223,7 +239,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                 let Some(active) = client.as_mut() else {
                     current.zeroize();
                     next.zeroize();
-                    let _ = tx.send(WorkerEvent::Error("Sign in before changing the password.".into()));
+                    let _ = tx.send(interrupt_error("Sign in before changing the password.".into()));
                     continue;
                 };
                 match active.change_password(current.as_str(), next.as_str()) {
@@ -244,7 +260,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                         if matches!(error, DropError::SignedOut) {
                             let _ = tx.send(WorkerEvent::SignedOut);
                         } else {
-                            let _ = tx.send(WorkerEvent::Error(error.to_string()));
+                            let _ = tx.send(interrupt_error(error.to_string()));
                         }
                     }
                 }
@@ -269,7 +285,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
             },
             Command::DeleteAccount => {
                 let Some(mut current) = client.take() else {
-                    let _ = tx.send(WorkerEvent::Error(DropError::Locked.to_string()));
+                    let _ = tx.send(interrupt_error(DropError::Locked.to_string()));
                     continue;
                 };
                 match current.delete_account() {
@@ -280,7 +296,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                         if !matches!(error, DropError::SignedOut) {
                             client = Some(current);
                         }
-                        let _ = tx.send(WorkerEvent::Error(error.to_string()));
+                        let _ = tx.send(interrupt_error(error.to_string()));
                     }
                 }
             }
@@ -331,19 +347,19 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                         Err(error) => {
                             password.zeroize();
                             let _ = tx.send(WorkerEvent::Status(String::new()));
-                            let _ = tx.send(WorkerEvent::Error(error.to_string()));
+                            let _ = tx.send(interrupt_error(error.to_string()));
                         }
                     },
                     Err(error) => {
                         password.zeroize();
                         let _ = tx.send(WorkerEvent::Status(String::new()));
-                        let _ = tx.send(WorkerEvent::Error(error.to_string()));
+                        let _ = tx.send(interrupt_error(error.to_string()));
                     }
                 }
             }
             Command::UploadText(text) => {
                 let Some(client) = client.as_mut() else {
-                    let _ = tx.send(WorkerEvent::Error(DropError::Locked.to_string()));
+                    let _ = tx.send(interrupt_error(DropError::Locked.to_string()));
                     continue;
                 };
                 let _ = tx.send(WorkerEvent::Status("Encrypting text…".into()));
@@ -352,7 +368,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
             Command::UploadBytes { name, mime, mut bytes } => {
                 let Some(client) = client.as_mut() else {
                     bytes.zeroize();
-                    let _ = tx.send(WorkerEvent::Error(DropError::Locked.to_string()));
+                    let _ = tx.send(interrupt_error(DropError::Locked.to_string()));
                     continue;
                 };
                 let _ = tx.send(WorkerEvent::Status(format!("Encrypting {name}…")));
@@ -362,7 +378,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
             }
             Command::UploadPaths(paths) => {
                 let Some(client) = client.as_mut() else {
-                    let _ = tx.send(WorkerEvent::Error("Sign in before dropping files.".into()));
+                    let _ = tx.send(interrupt_error("Sign in before dropping files.".into()));
                     continue;
                 };
                 let mut last = None;
@@ -406,7 +422,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                     };
                     let _ = tx.send(WorkerEvent::Status(message));
                 } else {
-                    let _ = tx.send(WorkerEvent::Error(failures.join(" ")));
+                    let _ = tx.send(interrupt_error(failures.join(" ")));
                     if uploaded > 0 {
                         let _ = tx.send(WorkerEvent::Status(format!("Uploaded {uploaded}.")));
                     } else {
@@ -416,7 +432,7 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
             }
             Command::Copy(id) => {
                 let Some(client) = client.as_mut() else {
-                    let _ = tx.send(WorkerEvent::Error(DropError::Locked.to_string()));
+                    let _ = tx.send(interrupt_error(DropError::Locked.to_string()));
                     continue;
                 };
                 match client.copy_item(&id) {
@@ -424,13 +440,13 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                         let _ = tx.send(WorkerEvent::Copy(payload));
                     }
                     Err(error) => {
-                        let _ = tx.send(WorkerEvent::Error(error.to_string()));
+                        let _ = tx.send(interrupt_error(error.to_string()));
                     }
                 }
             }
             Command::Download(id) => {
                 let Some(client) = client.as_mut() else {
-                    let _ = tx.send(WorkerEvent::Error(DropError::Locked.to_string()));
+                    let _ = tx.send(interrupt_error(DropError::Locked.to_string()));
                     continue;
                 };
                 match client.download_item(&id) {
@@ -438,13 +454,13 @@ fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
                         let _ = tx.send(WorkerEvent::Download(file));
                     }
                     Err(error) => {
-                        let _ = tx.send(WorkerEvent::Error(error.to_string()));
+                        let _ = tx.send(interrupt_error(error.to_string()));
                     }
                 }
             }
             Command::Delete(id) => {
                 let Some(client) = client.as_mut() else {
-                    let _ = tx.send(WorkerEvent::Error(DropError::Locked.to_string()));
+                    let _ = tx.send(interrupt_error(DropError::Locked.to_string()));
                     continue;
                 };
                 report(client.delete_item(&id), &tx);
@@ -467,13 +483,13 @@ fn restore_material(
         Ok(decoded) => decoded,
         Err(error) => {
             material.zeroize();
-            let _ = tx.send(WorkerEvent::Error(error.to_string()));
+            let _ = tx.send(interrupt_error(error.to_string()));
             return;
         }
     };
     material.zeroize();
     if decoded.username != username {
-        let _ = tx.send(WorkerEvent::Error("Enter your password.".into()));
+        let _ = tx.send(interrupt_error("Enter your password.".into()));
         return;
     }
     let _ = tx.send(WorkerEvent::Status("Unlocking…".into()));
@@ -486,12 +502,12 @@ fn restore_material(
             }
             Err(error) => {
                 let _ = tx.send(WorkerEvent::Status(String::new()));
-                let _ = tx.send(WorkerEvent::Error(error.to_string()));
+                let _ = tx.send(interrupt_error(error.to_string()));
             }
         },
         Err(error) => {
             let _ = tx.send(WorkerEvent::Status(String::new()));
-            let _ = tx.send(WorkerEvent::Error(error.to_string()));
+            let _ = tx.send(interrupt_error(error.to_string()));
         }
     }
 }
@@ -510,8 +526,10 @@ fn refresh_client(client: &mut Option<DropClient>, tx: &Sender<WorkerEvent>) -> 
             Ok(())
         }
         Err(DropError::SignedOut) => Err(DropError::SignedOut),
+        // Background sync. Network blips and other transient failures must not
+        // steal focus; the UI records them quietly until the person opens Drop.
         Err(error) => {
-            let _ = tx.send(WorkerEvent::Error(error.to_string()));
+            let _ = tx.send(quiet_error(error.to_string()));
             Ok(())
         }
     }
@@ -535,7 +553,7 @@ fn report(result: Result<drop_core::Snapshot, DropError>, tx: &Sender<WorkerEven
         }
         Err(error) => {
             let _ = tx.send(WorkerEvent::Status(String::new()));
-            let _ = tx.send(WorkerEvent::Error(error.to_string()));
+            let _ = tx.send(interrupt_error(error.to_string()));
         }
     }
 }
