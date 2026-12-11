@@ -2,7 +2,7 @@
 # (copy .env.example). Do not commit .env.
 services:
   drop:
-    image: ghcr.io/kmank10/drop:1.0.0
+    image: ghcr.io/kmank10/drop:1.0.3
     # To build from a checkout of this repository instead, comment out the
     # image line above, uncomment the build line, and run
     # docker compose up -d --build

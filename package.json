@@ -1,7 +1,7 @@
 {
   "name": "drop",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.3",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n server,client \"npm run dev:server\" \"npm run dev:client\"",
