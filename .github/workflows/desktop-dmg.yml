@@ -1,0 +1,33 @@
+name: Mac disk image
+
+# macOS 15's actool rejects --enable-icon-stack-fallback-generation, so
+# package-mac.sh cannot embed the dark app icon. macOS 26's actool accepts
+# it. That is the runner that produced Drop.dmg for v1.0.4.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to package, for example v1.0.4"
+        required: true
+        default: "main"
+        type: string
+
+jobs:
+  dmg:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the disk image
+        working-directory: clients
+        run: ./desktop/package-mac.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Drop-dmg
+          path: clients/target/release/Drop.dmg
+          if-no-files-found: error
