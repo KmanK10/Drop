@@ -1,0 +1,39 @@
+name: Clients
+
+# The desktop client is Rust. Linux runs the shared tests. Windows is
+# cross-compiled with the GNU toolchain, the same way package-windows.sh builds.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+          components: clippy
+
+      - name: Install the MinGW linker
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+
+      - name: Test
+        run: |
+          cargo test -p drop-core --lib
+          cargo test -p drop-desktop --all-targets
+
+      - name: Clippy
+        run: cargo clippy -p drop-desktop --target x86_64-pc-windows-gnu --all-targets --no-deps
+
+      - name: Build for Windows
+        run: cargo build --release -p drop-desktop --target x86_64-pc-windows-gnu

@@ -2,6 +2,7 @@
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 mod app;
+mod idle;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 mod focus;
 #[cfg(all(test, not(any(target_os = "windows", target_os = "macos"))))]

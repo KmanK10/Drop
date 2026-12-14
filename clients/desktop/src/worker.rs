@@ -97,11 +97,38 @@ fn quiet_error(message: impl Into<String>) -> WorkerEvent {
     }
 }
 
-pub fn spawn(rx: Receiver<Command>, tx: Sender<WorkerEvent>) -> std::thread::JoinHandle<()> {
+/// Sends a worker result and wakes the UI thread.
+///
+/// The window used to poll this channel every 200ms, including while it was
+/// hidden. Waking on each result lets a hidden window sleep until sync has news.
+struct NotifyingSender {
+    tx: Sender<WorkerEvent>,
+    wake: Box<dyn Fn() + Send>,
+}
+
+impl NotifyingSender {
+    fn send(&self, event: WorkerEvent) -> Result<(), std::sync::mpsc::SendError<WorkerEvent>> {
+        let result = self.tx.send(event);
+        if result.is_ok() {
+            (self.wake)();
+        }
+        result
+    }
+}
+
+pub fn spawn(
+    rx: Receiver<Command>,
+    tx: Sender<WorkerEvent>,
+    wake: impl Fn() + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    let tx = NotifyingSender {
+        tx,
+        wake: Box::new(wake),
+    };
     std::thread::spawn(move || run(rx, tx))
 }
 
-fn run(rx: Receiver<Command>, tx: Sender<WorkerEvent>) {
+fn run(rx: Receiver<Command>, tx: NotifyingSender) {
     let mut client: Option<DropClient> = None;
     loop {
         let command = match rx.recv_timeout(Duration::from_secs(4)) {
@@ -474,7 +501,7 @@ fn restore_material(
     server: &str,
     username: &str,
     mut material: Zeroizing<Vec<u8>>,
-    tx: &Sender<WorkerEvent>,
+    tx: &NotifyingSender,
 ) {
     if let Some(mut previous) = client.take() {
         previous.sign_out();
@@ -516,7 +543,7 @@ fn needs_refresh(client: &Option<DropClient>) -> bool {
     client.as_ref().is_some_and(|client| client.is_unlocked())
 }
 
-fn refresh_client(client: &mut Option<DropClient>, tx: &Sender<WorkerEvent>) -> Result<(), DropError> {
+fn refresh_client(client: &mut Option<DropClient>, tx: &NotifyingSender) -> Result<(), DropError> {
     let Some(current) = client.as_mut() else {
         return Ok(());
     };
@@ -535,14 +562,14 @@ fn refresh_client(client: &mut Option<DropClient>, tx: &Sender<WorkerEvent>) -> 
     }
 }
 
-fn forget_session(client: &mut Option<DropClient>, tx: &Sender<WorkerEvent>) {
+fn forget_session(client: &mut Option<DropClient>, tx: &NotifyingSender) {
     if let Some(mut current) = client.take() {
         current.sign_out();
     }
     let _ = tx.send(WorkerEvent::SignedOut);
 }
 
-fn report(result: Result<drop_core::Snapshot, DropError>, tx: &Sender<WorkerEvent>) {
+fn report(result: Result<drop_core::Snapshot, DropError>, tx: &NotifyingSender) {
     match result {
         Ok(snapshot) => {
             let _ = tx.send(WorkerEvent::Status(String::new()));
