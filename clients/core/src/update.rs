@@ -168,6 +168,28 @@ mod tests {
         assert!(!is_newer("1.0.0", "1.0.1"));
         assert!(!is_newer("not-a-version", "1.0.0"));
         assert!(is_newer("1.2", "1.1.9"));
+        assert!(is_newer("1.0.4", "1.0.3"));
+        assert!(is_newer("v1.0.4", "1.0.3"));
+        assert!(!is_newer("1.0.4", "1.0.4"));
+        assert!(!is_newer("1.0.3", "v1.0.4"));
+    }
+
+    #[test]
+    fn published_one_oh_four_is_an_update_for_one_oh_three() {
+        let latest = parse_latest_release(
+            r#"{
+              "tag_name": "v1.0.4",
+              "html_url": "https://github.com/KmanK10/Drop/releases/tag/v1.0.4",
+              "draft": false,
+              "prerelease": false
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(latest.version, "1.0.4");
+        assert_eq!(latest.tag, "v1.0.4");
+        assert!(is_newer(&latest.version, "1.0.3"));
+        assert!(!is_newer(&latest.version, PACKAGE_VERSION));
+        assert_eq!(PACKAGE_VERSION, "1.0.4");
     }
 
     #[test]
