@@ -1,6 +1,7 @@
 import DropKit
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 
 /// Holds the signed-in client for the life of the process. Closing the app
 /// drops the content key with the process. Nothing here writes it down.
@@ -170,17 +171,36 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    func paste() {
+    /// Item providers come from a system paste control. Reading `UIPasteboard`
+    /// here would ask for permission on every tap, including after Allow.
+    func paste(_ providers: [NSItemProvider]) {
         error = ""
-        if let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            upload(text: text)
-            return
+        let text = providers.filter { provider in
+            !provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+                && (provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
+                    || provider.hasItemConformingToTypeIdentifier(UTType.url.identifier)
+                    || provider.hasItemConformingToTypeIdentifier(UTType.text.identifier))
         }
-        if let image = UIPasteboard.general.image, let png = image.pngData() {
-            upload(name: "pasted.png", mime: "image/png", data: png)
-            return
+        let images = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+        readPastedText(text, index: 0) { [weak self] pasted in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let pasted {
+                    self.upload(text: pasted)
+                    return
+                }
+                self.readPastedImage(images, index: 0) { image in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if let image {
+                            self.upload(name: image.name, mime: image.mime, data: image.data)
+                        } else {
+                            self.error = "The clipboard is empty."
+                        }
+                    }
+                }
+            }
         }
-        error = "The clipboard is empty."
     }
 
     func uploadPicked(_ urls: [URL]) {
@@ -729,6 +749,80 @@ final class SessionModel: ObservableObject {
                         self.error = message
                     }
                 }
+            }
+        }
+    }
+
+    private func readPastedText(_ providers: [NSItemProvider], index: Int, done: @escaping (String?) -> Void) {
+        guard index < providers.count else {
+            done(nil)
+            return
+        }
+        let provider = providers[index]
+        let next = { [weak self] in
+            guard let self else {
+                done(nil)
+                return
+            }
+            self.readPastedText(providers, index: index + 1, done: done)
+        }
+        let readString = {
+            provider.loadObject(ofClass: String.self) { object, _ in
+                let text = (object as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if text.isEmpty {
+                    next()
+                } else {
+                    done(text)
+                }
+            }
+        }
+        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+           !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            provider.loadObject(ofClass: URL.self) { object, _ in
+                if let url = object as? URL, !url.isFileURL {
+                    let text = url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty {
+                        done(text)
+                        return
+                    }
+                }
+                readString()
+            }
+            return
+        }
+        readString()
+    }
+
+    private func readPastedImage(_ providers: [NSItemProvider], index: Int, done: @escaping ((name: String, mime: String, data: Data)?) -> Void) {
+        guard index < providers.count else {
+            done(nil)
+            return
+        }
+        let provider = providers[index]
+        let typeID = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true } ?? UTType.image.identifier
+        provider.loadFileRepresentation(forTypeIdentifier: typeID) { [weak self] url, _ in
+            if let url {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer {
+                    if accessed { url.stopAccessingSecurityScopedResource() }
+                }
+                if let data = try? Data(contentsOf: url), !data.isEmpty {
+                    let ext = url.pathExtension.isEmpty ? (UTType(typeID)?.preferredFilenameExtension ?? "png") : url.pathExtension
+                    let name = "pasted.\(ext.lowercased())"
+                    done((name: name, mime: mimeForFilename(name), data: data))
+                    return
+                }
+            }
+            provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+                guard let self else {
+                    done(nil)
+                    return
+                }
+                guard let image = object as? UIImage, let png = image.pngData(), !png.isEmpty else {
+                    self.readPastedImage(providers, index: index + 1, done: done)
+                    return
+                }
+                done((name: "pasted.png", mime: "image/png", data: png))
             }
         }
     }

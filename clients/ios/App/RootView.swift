@@ -319,8 +319,13 @@ private struct ClipboardView: View {
                         Button("Save text") { model.saveDraft() }
                             .buttonStyle(PrimaryButtonStyle())
                             .disabled(model.busy)
-                        Button("Paste") { model.paste() }
-                            .disabled(model.busy)
+                        // A normal button that reads UIPasteboard makes iOS ask
+                        // for paste permission on every tap. This control is the
+                        // permission, so Allow does not have to be granted again.
+                        PasteControl(enabled: !model.busy, ink: UIColor(palette.ink), fill: UIColor(palette.background)) { providers in
+                            model.paste(providers)
+                        }
+                        .fixedSize()
                         Menu {
                             Button("Take a photo") { presentAdd(.camera) }
                             Button("Choose a photo") { presentAdd(.photo) }
@@ -831,6 +836,137 @@ private struct Wordmark: View {
                 Text("Private clipboard").font(.caption).foregroundStyle(palette.muted)
             }
         }
+    }
+}
+
+/// System paste button. Tapping it is the paste permission, so iOS does not
+/// show the Allow Paste alert on the next tap.
+private struct PasteControl: UIViewRepresentable {
+    var enabled: Bool
+    var ink: UIColor
+    var fill: UIColor
+    var onPaste: ([NSItemProvider]) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPaste: onPaste)
+    }
+
+    func makeUIView(context: Context) -> PasteControlView {
+        let view = PasteControlView(ink: ink, fill: fill)
+        view.handler = context.coordinator.paste
+        view.apply(ink: ink, fill: fill, enabled: enabled)
+        return view
+    }
+
+    func updateUIView(_ view: PasteControlView, context: Context) {
+        context.coordinator.onPaste = onPaste
+        view.handler = context.coordinator.paste
+        view.apply(ink: ink, fill: fill, enabled: enabled)
+    }
+
+    final class Coordinator {
+        var onPaste: ([NSItemProvider]) -> Void
+
+        init(onPaste: @escaping ([NSItemProvider]) -> Void) {
+            self.onPaste = onPaste
+        }
+
+        func paste(_ providers: [NSItemProvider]) {
+            onPaste(providers)
+        }
+    }
+}
+
+private final class PasteControlView: UIView {
+    private var control: UIPasteControl?
+    private var ink: UIColor
+    private var fill: UIColor
+    private var appearance = ""
+    var handler: ([NSItemProvider]) -> Void = { _ in }
+
+    init(ink: UIColor, fill: UIColor) {
+        self.ink = ink
+        self.fill = fill
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [
+            UTType.text.identifier,
+            UTType.plainText.identifier,
+            UTType.utf8PlainText.identifier,
+            UTType.url.identifier,
+            UTType.image.identifier,
+        ])
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        installControl()
+    }
+
+    required init?(coder: NSCoder) {
+        ink = .label
+        fill = .clear
+        super.init(coder: coder)
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(ink: UIColor, fill: UIColor, enabled: Bool) {
+        // The clipboard redraws on each keystroke. Rebuilding the control when
+        // the colors are unchanged drops the tap that is supposed to paste.
+        let key = colorKey(ink) + "|" + colorKey(fill) + "|" + (enabled ? "1" : "0")
+        isUserInteractionEnabled = enabled
+        guard key != appearance else { return }
+        appearance = key
+        self.ink = ink
+        self.fill = fill
+        installControl()
+        if !enabled {
+            control?.isEnabled = false
+        }
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let size = control?.intrinsicContentSize ?? CGSize(width: 72, height: 44)
+        if size.width < 44 || size.height < 32 {
+            return CGSize(width: 72, height: 44)
+        }
+        return size
+    }
+
+    override func paste(itemProviders: [NSItemProvider]) {
+        handler(itemProviders)
+    }
+
+    private func installControl() {
+        control?.removeFromSuperview()
+        let configuration = UIPasteControl.Configuration()
+        configuration.displayMode = .labelOnly
+        configuration.baseForegroundColor = ink
+        configuration.baseBackgroundColor = fill
+        configuration.cornerRadius = 10
+        let control = UIPasteControl(configuration: configuration)
+        control.target = self
+        control.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(control)
+        NSLayoutConstraint.activate([
+            control.leadingAnchor.constraint(equalTo: leadingAnchor),
+            control.trailingAnchor.constraint(equalTo: trailingAnchor),
+            control.topAnchor.constraint(equalTo: topAnchor),
+            control.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        self.control = control
+        invalidateIntrinsicContentSize()
+    }
+
+    private func colorKey(_ color: UIColor) -> String {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        if color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+            return String(format: "%.3f-%.3f-%.3f-%.3f", red, green, blue, alpha)
+        }
+        return "dynamic"
     }
 }
 
