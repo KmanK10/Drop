@@ -412,9 +412,13 @@ fn show_tray_menu(hwnd: HWND) {
     }
 }
 
-/// Put the choice on the UI thread, and show the main window first. A hidden
-/// window does not paint, so a repaint posted while it is hidden never runs
-/// and the click looks like it did nothing.
+/// Put the choice on the UI thread, and show the main window first.
+///
+/// eframe 0.34 and later applies `ViewportCommand::Visible(true)` even when
+/// Windows has stopped sending redraws to a hidden window (egui #5229, fixed
+/// by #7905). The `ShowWindow` here is still what takes the foreground: the
+/// click belongs to Explorer, and a viewport command from the UI thread is
+/// not allowed to steal it.
 fn deliver(action: TrayAction) {
     reveal_main_window();
     let guard = SHARED.lock().expect("tray");
@@ -792,8 +796,12 @@ fn hdrop_from(medium: &STGMEDIUM) -> Option<windows::Win32::UI::Shell::HDROP> {
 const NIN_SELECT: u32 = WM_USER;
 const NIN_KEYSELECT: u32 = WM_USER + 1;
 
-/// Show the main window from the tray thread. The UI thread also marks it
-/// visible; this call is what makes a hidden window able to paint at all.
+/// Show the main window from the tray thread and give it the foreground.
+///
+/// The UI thread also sends `ViewportCommand::Visible(true)`, which eframe
+/// now applies while the window is hidden. `ShowWindow` plus
+/// `prepare_foreground` is what makes the click land in front of other
+/// windows. A minimized window is restored; a hidden one is shown.
 pub fn reveal_main_window() {
     let Some(hwnd) = find_main_window() else {
         return;

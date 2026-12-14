@@ -123,7 +123,8 @@ pub fn run() -> Result<(), String> {
         options,
         Box::new(move |cc| {
             apply_style(&cc.egui_ctx);
-            Ok(Box::new(DropApp::new(settings, settings_path)))
+            let ctx = cc.egui_ctx.clone();
+            Ok(Box::new(DropApp::new(settings, settings_path, ctx)))
         }),
     )
     .map_err(|error| error.to_string())
@@ -200,13 +201,13 @@ impl Drop for TrayHandle {
 }
 
 impl DropApp {
-    fn new(settings: Settings, settings_path: PathBuf) -> Self {
+    fn new(settings: Settings, settings_path: PathBuf, ctx: Context) -> Self {
         crate::window_prefs::load();
         crate::update_prefs::load();
         let (tx, worker_rx) = mpsc::channel();
         let (event_tx, rx) = mpsc::channel();
         let ui_tx = event_tx.clone();
-        let worker = worker::spawn(worker_rx, event_tx);
+        let worker = worker::spawn(worker_rx, event_tx, move || ctx.request_repaint());
         let returning = !settings.server_url.trim().is_empty() && !settings.username.trim().is_empty();
         let mut app = Self {
             settings_path,
@@ -778,6 +779,36 @@ impl DropApp {
         }
     }
 
+    /// Time left before a typed PIN should be submitted.
+    ///
+    /// `None` when nothing is waiting, so the UI thread can sleep.
+    fn pin_repaint_delay(&self) -> Option<Duration> {
+        if self.account.is_some()
+            || !self.returning
+            || self.show_setup
+            || self.use_password
+            || !self.pin_on
+            || self.busy
+            || self.pin_entry == self.pin_attempted
+        {
+            return None;
+        }
+        if drop_core::pin_rejection(&self.pin_entry, None).is_some() {
+            return None;
+        }
+        // Eight digits submit immediately inside `poll_pin`.
+        if self.pin_entry.chars().count() >= 8 {
+            return None;
+        }
+        let then = self.pin_changed_at?;
+        let target = Duration::from_millis(350);
+        let waited = then.elapsed();
+        if waited >= target {
+            return None;
+        }
+        Some(target.saturating_sub(waited))
+    }
+
     fn sign_out(&mut self) {
         self.forget_local_unlock();
         self.busy = true;
@@ -1062,7 +1093,7 @@ impl DropApp {
     fn password_field(&mut self, ui: &mut egui::Ui) {
         let colors = colors(ui);
         ui.label(RichText::new("Password").color(colors.ink));
-        let password_id = egui::Id::new(("drop-password", self.password_epoch));
+        let password_id = egui::Id::unique(("drop-password", self.password_epoch));
         let response = ui.add(
             TextEdit::singleline(&mut self.password)
                 .password(true)
@@ -1235,11 +1266,11 @@ impl DropApp {
             .account
             .as_ref()
             .and_then(|account| days_left(item.created_at, account.ttl_ms, now_ms()));
-        Frame::none()
+        Frame::NONE
             .fill(colors.card)
             .stroke(Stroke::new(1.0_f32, colors.line))
-            .inner_margin(Margin::same(10.0))
-            .rounding(8.0)
+            .inner_margin(Margin::same(10))
+            .corner_radius(8.0)
             .show(ui, |ui| {
                 ui.label(RichText::new(&item.title).strong().color(colors.ink));
                 if let Some(preview) = item.preview_text.as_deref().filter(|text| !text.is_empty()) {
@@ -1249,7 +1280,7 @@ impl DropApp {
                     ui.add(
                         egui::Image::from_texture(&texture)
                             .max_size(Vec2::new(160.0, 120.0))
-                            .rounding(8.0),
+                            .corner_radius(8.0),
                     );
                 }
                 ui.horizontal(|ui| {
@@ -1346,7 +1377,8 @@ impl DropApp {
                 .raw
                 .dropped_files
                 .iter()
-                .filter_map(|file| file.path.clone())
+                .map(|file| file.path().to_path_buf())
+                .filter(|path| !path.as_os_str().is_empty())
                 .collect::<Vec<_>>();
             (hovering, dropped)
         });
@@ -1378,7 +1410,7 @@ impl DropApp {
 }
 
 impl DropApp {
-    fn show_account_form(&mut self, ctx: &Context) {
+    fn show_account_form(&mut self, ui: &mut egui::Ui) {
         if self.form == AccountForm::None {
             return;
         }
@@ -1395,29 +1427,26 @@ impl DropApp {
             .with_inner_size([400.0, height])
             .with_min_inner_size([360.0, 240.0])
             .with_resizable(false);
-        ctx.show_viewport_immediate(
+        ui.ctx().show_viewport_immediate(
             egui::ViewportId::from_hash_of("drop-account-form"),
             builder,
-            |ui_ctx, class| {
+            |ui, class| {
                 #[cfg(target_os = "macos")]
-                let close_shortcut = class != egui::ViewportClass::Embedded && command_w_pressed(ui_ctx);
+                let close_shortcut = class != egui::ViewportClass::EmbeddedWindow && command_w_pressed(ui);
                 #[cfg(not(target_os = "macos"))]
                 let close_shortcut = false;
-                if class != egui::ViewportClass::Embedded
-                    && (ui_ctx.input(|input| input.viewport().close_requested()) || close_shortcut)
+                if class != egui::ViewportClass::EmbeddedWindow
+                    && (ui.input(|input| input.viewport().close_requested()) || close_shortcut)
                 {
                     self.close_form();
-                    ui_ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    ui.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     return;
                 }
-                let body = |ui: &mut egui::Ui| self.account_form_ui(ui);
-                if class == egui::ViewportClass::Embedded {
-                    egui::Window::new(title)
-                        .collapsible(false)
-                        .resizable(false)
-                        .show(ui_ctx, body);
+                // Embedded viewports are already inside an egui window.
+                if class == egui::ViewportClass::EmbeddedWindow {
+                    self.account_form_ui(ui);
                 } else {
-                    CentralPanel::default().show(ui_ctx, body);
+                    CentralPanel::default().show(ui, |ui| self.account_form_ui(ui));
                 }
             },
         );
@@ -1488,7 +1517,10 @@ impl DropApp {
 }
 
 impl eframe::App for DropApp {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+    /// Background work. eframe calls this while the window is hidden, and does
+    /// not paint. Tray clicks and worker results wake it. The only timer is a
+    /// PIN that is waiting out its debounce.
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "windows")]
         {
             crate::win_tray::apply_taskbar_icon();
@@ -1500,32 +1532,41 @@ impl eframe::App for DropApp {
         #[cfg(target_os = "macos")]
         crate::mac_tray::refresh_command_menus();
         self.pump(ctx);
-        self.accept_window_drops(ctx);
         self.poll_pin();
-        self.show_account_form(ctx);
         if self.account.is_none() && !self.tried_biometrics && self.biometrics && !self.busy {
             self.tried_biometrics = true;
             self.unlock_with_biometrics();
         }
+        if let Some(delay) = crate::idle::next_repaint(self.pin_repaint_delay()) {
+            ctx.request_repaint_after(delay);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        // Input from the pass that is actually on screen. A hidden window's
+        // logic pass keeps the previous frame's events, so drops and close
+        // stay here, where eframe does not call us while nothing is shown.
+        self.accept_window_drops(&ctx);
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         #[cfg(target_os = "macos")]
-        let close_shortcut = command_w_pressed(ctx);
+        let close_shortcut = command_w_pressed(&ctx);
         #[cfg(not(target_os = "macos"))]
         let close_shortcut = false;
         if close_requested || close_shortcut {
-            self.dismiss_main_window(ctx);
+            self.dismiss_main_window(&ctx);
         }
-        CentralPanel::default().show(ctx, |ui| {
+        self.show_account_form(ui);
+        CentralPanel::default().show(ui, |ui| {
             if self.account.is_some() {
-                self.clipboard_ui(ui, ctx);
+                self.clipboard_ui(ui, &ctx);
             } else {
                 self.sign_in_ui(ui);
             }
         });
         if self.file_hover {
-            paint_drop_overlay(ctx);
+            paint_drop_overlay(&ctx);
         }
-        ctx.request_repaint_after(Duration::from_millis(200));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1587,11 +1628,16 @@ fn command_w_pressed(ctx: &Context) -> bool {
 
 fn paint_drop_overlay(ctx: &Context) {
     let colors = Palette::for_theme(ctx.theme());
-    let rect = ctx.screen_rect().shrink(8.0);
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-overlay")));
+    let rect = ctx.content_rect().shrink(8.0);
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop-overlay")));
     let [red, green, blue, _] = colors.green.to_array();
     painter.rect_filled(rect, 10.0, Color32::from_rgba_unmultiplied(red, green, blue, 36));
-    painter.rect_stroke(rect, 10.0, Stroke::new(2.0_f32, colors.green));
+    painter.rect_stroke(
+        rect,
+        10.0,
+        Stroke::new(2.0_f32, colors.green),
+        egui::StrokeKind::Middle,
+    );
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -1609,6 +1655,9 @@ fn show_window(ctx: &Context) {
     crate::mac_tray::activate();
     #[cfg(target_os = "windows")]
     crate::win_tray::reveal_main_window();
+    // A reveal that arrives while the window is hidden runs in a logic-only
+    // pass, which does not paint. Ask for another frame now that it is shown.
+    ctx.request_repaint();
 }
 
 fn apply_style(ctx: &Context) {
@@ -1632,7 +1681,7 @@ fn paint(theme: egui::Theme, palette: Palette) -> egui::Visuals {
     visuals.panel_fill = palette.background;
     visuals.extreme_bg_color = palette.field;
     visuals.faint_bg_color = palette.secondary;
-    visuals.code_bg_color = palette.card;
+    visuals.code.bg_color = palette.card;
     visuals.override_text_color = Some(palette.ink);
     visuals.hyperlink_color = palette.green;
     visuals.warn_fg_color = palette.danger;
@@ -1777,7 +1826,7 @@ fn trash_mark(ui: &mut egui::Ui, ink: Color32) -> egui::Response {
 }
 
 fn trash_texture(ctx: &egui::Context) -> egui::TextureHandle {
-    let id = egui::Id::new("drop-trash-mark");
+    let id = egui::Id::unique("drop-trash-mark");
     if let Some(handle) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
         return handle;
     }
@@ -1829,8 +1878,8 @@ fn touch_id_icon(ui: &mut egui::Ui, ink: Color32, enabled: bool) -> egui::Respon
 
 #[cfg(target_os = "macos")]
 fn touch_id_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let id = egui::Id::new("drop-touch-id-symbol");
-    let missing = egui::Id::new("drop-touch-id-symbol-missing");
+    let id = egui::Id::unique("drop-touch-id-symbol");
+    let missing = egui::Id::unique("drop-touch-id-symbol-missing");
     if let Some(handle) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
         return Some(handle);
     }

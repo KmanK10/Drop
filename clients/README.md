@@ -49,7 +49,7 @@ Config paths, server address and username only:
 
 ### Windows
 
-From `clients/`, with a recent stable Rust and the GNU Windows target:
+From `clients/`, with Rust 1.95 or newer and the GNU Windows target:
 
 ```bash
 rustup target add x86_64-pc-windows-gnu
